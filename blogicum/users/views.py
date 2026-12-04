@@ -6,13 +6,10 @@ from .forms import UserEditForm
 
 @login_required(login_url='login')
 def edit_profile(request):
-    if request.method == 'POST':
-        form = UserEditForm(request.POST, instance=request.user)
-        if form.is_valid():
-            user = form.save()
-            return redirect('blog:profile', username=user.username)
-    else:
-        form = UserEditForm(instance=request.user)
+    form = UserEditForm(request.POST or None, instance=request.user)
+    if form.is_valid():
+        user = form.save()
+        return redirect('blog:profile', username=user.username)
 
     return render(
         request,

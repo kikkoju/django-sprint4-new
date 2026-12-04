@@ -1,31 +1,25 @@
+from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import (
     LoginRequiredMixin,
     UserPassesTestMixin,
 )
-
-from django.shortcuts import get_object_or_404, redirect, render
-from django.utils import timezone
+from django.core.paginator import Paginator
 from django.db.models import Count
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.generic import DeleteView, ListView, UpdateView
 
 from .constants import POSTS_BY_PAGE
-from .models import Post, Category, Comment
-from .forms import PostForm, CommentForm
-
-from django.contrib.auth.decorators import login_required
-from django.contrib.auth import get_user_model
-from django.core.paginator import Paginator
-from django.views.generic import (UpdateView,
-                                  DeleteView,
-                                  ListView,
-                                  )
-from django.urls import reverse
-
-from django.http import Http404
+from .forms import CommentForm, PostForm
+from .models import Category, Comment, Post
 
 
 @login_required
-def add_comment(request, pk):
-    post = get_object_or_404(published_posts(Post.objects), pk=pk)
+def add_comment(request, post_id):
+    post = get_object_or_404(published_posts(Post.objects), pk=post_id)
     form = CommentForm(request.POST)
 
     if form.is_valid():
@@ -33,7 +27,7 @@ def add_comment(request, pk):
         comment.author = request.user
         comment.post = post
         comment.save()
-        return redirect('blog:post_detail', post_id=pk)
+        return redirect('blog:post_detail', post_id=post_id)
 
     return render(
         request,
@@ -51,7 +45,9 @@ def published_posts(objects):
         pub_date__lte=timezone.now(),
         is_published=True,
         category__is_published=True,
-    ).annotate(comment_count=Count('comment'))
+    ).annotate(
+        comment_count=Count('comment')
+    ).order_by('-pub_date',)
 
 
 def post_detail(request, post_id):
@@ -96,7 +92,7 @@ def category_posts(request, category_slug):
         category.posts.select_related(
             'author', 'category', 'location'
         )
-    ).order_by('-pub_date')
+    )
 
     page_obj = Paginator(post_list, POSTS_BY_PAGE).get_page(
         request.GET.get('page')
@@ -118,11 +114,11 @@ def profile(request, username):
     ).select_related('author', 'category', 'location')
 
     if request.user == profile_user:
-        posts = posts.annotate(comment_count=Count('comment'))
+        posts = posts.annotate(
+            comment_count=Count('comment')
+        ).order_by('-pub_date',)
     else:
         posts = published_posts(posts)
-
-    posts = posts.order_by('-pub_date')
 
     page_obj = Paginator(posts, POSTS_BY_PAGE).get_page(
         request.GET.get('page')
@@ -140,15 +136,12 @@ def profile(request, username):
 
 @login_required
 def create_post(request):
-    if request.method == 'POST':
-        form = PostForm(request.POST, request.FILES)
-        if form.is_valid():
-            post = form.save(commit=False)
-            post.author = request.user
-            post.save()
-            return redirect('blog:profile', username=request.user.username)
-    else:
-        form = PostForm()
+    form = PostForm(request.POST or None, request.FILES or None)
+    if form.is_valid():
+        post = form.save(commit=False)
+        post.author = request.user
+        post.save()
+        return redirect('blog:profile', username=request.user.username)
 
     context = {'form': form}
     return render(request, 'blog/create.html', context)
@@ -176,10 +169,11 @@ class PostListView(ListView):
     def get_queryset(self):
         return published_posts(
             Post.objects.select_related('author', 'category', 'location')
-        ).order_by('-pub_date')
+        )
 
 
 class PostUpdateView(LoginRequiredMixin, OnlyAuthorMixin, UpdateView):
+    pk_url_kwarg = 'post_id'
     template_name = 'blog/create.html'
     model = Post
     form_class = PostForm
@@ -192,6 +186,7 @@ class PostUpdateView(LoginRequiredMixin, OnlyAuthorMixin, UpdateView):
 
 
 class PostDeleteView(LoginRequiredMixin, OnlyAuthorMixin, DeleteView):
+    pk_url_kwarg = 'post_id'
     template_name = 'blog/create.html'
     model = Post
 
@@ -202,24 +197,31 @@ class PostDeleteView(LoginRequiredMixin, OnlyAuthorMixin, DeleteView):
         )
 
 
-class CommentUpdateView(LoginRequiredMixin, OnlyAuthorMixin, UpdateView):
+class CommentViewMixin:
+    pk_url_kwarg = 'comment_id'
     template_name = 'blog/comment.html'
     model = Comment
+
+    def get_success_url(self):
+        return reverse(
+            'blog:post_detail',
+            kwargs={'post_id': self.object.post_id}
+        )
+
+
+class CommentUpdateView(
+    LoginRequiredMixin,
+    OnlyAuthorMixin,
+    CommentViewMixin,
+    UpdateView
+):
     form_class = CommentForm
 
-    def get_success_url(self):
-        return reverse(
-            'blog:post_detail',
-            kwargs={'post_id': self.object.post_id}
-        )
 
-
-class CommentDeleteView(LoginRequiredMixin, OnlyAuthorMixin, DeleteView):
-    template_name = 'blog/comment.html'
-    model = Comment
-
-    def get_success_url(self):
-        return reverse(
-            'blog:post_detail',
-            kwargs={'post_id': self.object.post_id}
-        )
+class CommentDeleteView(
+    LoginRequiredMixin,
+    OnlyAuthorMixin,
+    CommentViewMixin,
+    DeleteView
+):
+    pass

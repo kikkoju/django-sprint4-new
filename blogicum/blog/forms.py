@@ -1,10 +1,8 @@
 from django import forms
 
-from .models import Post, Comment
+from .constants import MODERATION_ERROR
 from .moderation import is_toxic
-
-MODERATION_ERROR = 'Комментарий не проходит модерацию. ' \
-    'Пожалуйста, сформулируйте мысль корректнее.'
+from .models import Post, Comment
 
 
 class PostForm(forms.ModelForm):
